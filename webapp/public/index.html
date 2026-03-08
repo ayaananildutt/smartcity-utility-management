@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description"
+        content="Smart City Utility Management System — Monitor water, electricity, and gas utilities across city zones">
+    <title>SmartCity Utilities - Management System</title>
+    <link rel="stylesheet" href="/css/styles.css">
+    <link rel="icon"
+        href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='80' font-size='80'>⚡</text></svg>">
+</head>
+
+<body>
+    <div class="app-layout">
+        <aside class="sidebar">
+            <div class="sidebar-brand">
+                <div class="brand-icon">⚡</div>
+                <div class="brand-text">
+                    <h2>SmartCity</h2><span>Utilities</span>
+                </div>
+            </div>
+            <nav class="sidebar-nav">
+                <a href="#" class="nav-item active" data-page="dashboard"><span class="nav-icon">📊</span>Dashboard</a>
+                <a href="#" class="nav-item" data-page="users"><span class="nav-icon">👥</span>Users</a>
+                <a href="#" class="nav-item" data-page="meters"><span class="nav-icon">📡</span>Meters</a>
+                <a href="#" class="nav-item" data-page="billing"><span class="nav-icon">💳</span>Billing</a>
+                <a href="#" class="nav-item" data-page="payments"><span class="nav-icon">💵</span>Payments</a>
+                <a href="#" class="nav-item" data-page="analytics"><span class="nav-icon">📈</span>Analytics</a>
+                <a href="#" class="nav-item" data-page="maintenance"><span class="nav-icon">🔧</span>Maintenance</a>
+                <a href="#" class="nav-item" data-page="audit"><span class="nav-icon">📜</span>Audit Log</a>
+                <a href="#" class="nav-item" data-page="database"><span class="nav-icon">🗄️</span>Database</a>
+                <a href="#" class="nav-item" data-page="query"><span class="nav-icon">⌨️</span>SQL Query</a>
+            </nav>
+            <div class="sidebar-user">
+                <div class="user-avatar">A</div>
+                <div class="user-info"><span>Admin User</span><span>System Admin</span></div>
+            </div>
+        </aside>
+
+        <main class="main-content" id="main-content">
+            <div class="loading">
+                <div class="spinner"></div>
+            </div>
+        </main>
+    </div>
+
+    <!-- Modal -->
+    <div class="modal-overlay" id="modal-overlay" onclick="if(event.target===this)closeModal()">
+        <div class="modal">
+            <div class="modal-header">
+                <h3 id="modal-title"></h3><button class="modal-close" onclick="closeModal()">✕</button>
+            </div>
+            <div class="modal-body" id="modal-body"></div>
+        </div>
+    </div>
+
+    <!-- Toast -->
+    <div id="toast-container"></div>
+
+    <script src="/js/app.js"></script>
+</body>
+
+</html>

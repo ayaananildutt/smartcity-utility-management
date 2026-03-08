@@ -1,0 +1,839 @@
+# ULTIMATE ORACLE DATABASE PROJECT MASTER PROMPT
+## Smart City Utility Management System - Production-Grade Implementation
+
+You are an expert Oracle Database architect tasked with building a **production-ready Smart City Utility Management System**. This is a comprehensive enterprise-grade project that demonstrates advanced database design, PL/SQL programming, performance optimization, and security implementation.
+
+---
+
+## 📋 PROJECT OVERVIEW
+
+**System Purpose:** Track real-time utility consumption from IoT smart meters, calculate bills using dynamic tiered pricing, manage maintenance requests, and provide analytics for city infrastructure management.
+
+**Technology Stack:**
+- Oracle Database 19c or later
+- PL/SQL for business logic
+- SQL*Plus or SQL Developer for execution
+- Oracle Advanced Security features
+- Partitioning and indexing strategies
+
+---
+
+## 🎯 CORE REQUIREMENTS
+
+### Complexity Criteria (Must Implement ALL):
+1. **Tiered Pricing Engine:** Multi-level rate structures that change based on consumption thresholds
+2. **Automated Audit Logging:** Database triggers for complete change tracking
+3. **Data Integrity:** Complex constraints preventing business logic violations
+4. **High-Volume Data Handling:** Partitioning strategy for millions of meter readings
+5. **Advanced Security:** Row-level security (VPD) and role-based access control
+
+---
+
+## 🗄️ DATABASE SCHEMA DESIGN
+
+### Table 1: USERS
+**Purpose:** Store resident and business account information
+
+```sql
+CREATE TABLE USERS (
+    user_id NUMBER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    full_name VARCHAR2(100) NOT NULL,
+    email VARCHAR2(100) UNIQUE NOT NULL,
+    ssn VARCHAR2(11) UNIQUE NOT NULL,
+    phone VARCHAR2(15),
+    address VARCHAR2(200),
+    city_zone VARCHAR2(50) NOT NULL,
+    account_type VARCHAR2(20) CHECK (account_type IN ('RESIDENTIAL', 'COMMERCIAL', 'INDUSTRIAL')),
+    outstanding_balance NUMBER(10,2) DEFAULT 0,
+    registration_date DATE DEFAULT SYSDATE,
+    status VARCHAR2(20) DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE', 'SUSPENDED', 'CLOSED')),
+    created_at TIMESTAMP DEFAULT SYSTIMESTAMP,
+    updated_at TIMESTAMP DEFAULT SYSTIMESTAMP
+);
+```
+
+**Constraints to Add:**
+- Email format validation
+- SSN format validation (XXX-XX-XXXX)
+- Outstanding balance cannot be negative
+
+---
+
+### Table 2: METERS
+**Purpose:** Physical smart meter hardware registry
+
+```sql
+CREATE TABLE METERS (
+    meter_id NUMBER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    user_id NUMBER NOT NULL,
+    meter_serial VARCHAR2(50) UNIQUE NOT NULL,
+    utility_type VARCHAR2(20) NOT NULL CHECK (utility_type IN ('WATER', 'GAS', 'ELECTRICITY')),
+    installation_date DATE NOT NULL,
+    last_maintenance_date DATE,
+    meter_status VARCHAR2(20) DEFAULT 'OPERATIONAL' CHECK (meter_status IN ('OPERATIONAL', 'FAULTY', 'DECOMMISSIONED')),
+    location_lat NUMBER(10,7),
+    location_long NUMBER(10,7),
+    manufacturer VARCHAR2(50),
+    model VARCHAR2(50),
+    CONSTRAINT fk_meter_user FOREIGN KEY (user_id) REFERENCES USERS(user_id) ON DELETE CASCADE
+);
+```
+
+**Additional Requirements:**
+- Create composite index on (user_id, utility_type)
+- Create spatial index on location coordinates if Oracle Spatial is available
+
+---
+
+### Table 3: READINGS
+**Purpose:** High-volume time-series consumption data (partitioned for performance)
+
+```sql
+CREATE TABLE READINGS (
+    reading_id NUMBER GENERATED ALWAYS AS IDENTITY,
+    meter_id NUMBER NOT NULL,
+    reading_date TIMESTAMP NOT NULL,
+    consumption_value NUMBER(12,3) NOT NULL,
+    unit_of_measure VARCHAR2(10) NOT NULL,
+    reading_type VARCHAR2(20) DEFAULT 'AUTOMATED' CHECK (reading_type IN ('AUTOMATED', 'MANUAL', 'ESTIMATED')),
+    temperature NUMBER(5,2), -- Environmental context for analysis
+    quality_flag VARCHAR2(20) DEFAULT 'VALID' CHECK (quality_flag IN ('VALID', 'ANOMALY', 'CORRECTED')),
+    CONSTRAINT fk_reading_meter FOREIGN KEY (meter_id) REFERENCES METERS(meter_id),
+    CONSTRAINT chk_positive_consumption CHECK (consumption_value >= 0),
+    PRIMARY KEY (reading_id, reading_date)
+) PARTITION BY RANGE (reading_date) INTERVAL (NUMTOYMINTERVAL(1,'MONTH'))
+(
+    PARTITION readings_initial VALUES LESS THAN (TO_DATE('2024-01-01','YYYY-MM-DD'))
+);
+```
+
+**Critical Constraints:**
+- Prevent duplicate readings: UNIQUE (meter_id, reading_date)
+- Ensure readings are sequential (later reading > previous reading)
+
+---
+
+### Table 4: BILL_RATES
+**Purpose:** Dynamic pricing tiers with temporal validity
+
+```sql
+CREATE TABLE BILL_RATES (
+    rate_id NUMBER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    utility_type VARCHAR2(20) NOT NULL CHECK (utility_type IN ('WATER', 'GAS', 'ELECTRICITY')),
+    account_type VARCHAR2(20) CHECK (account_type IN ('RESIDENTIAL', 'COMMERCIAL', 'INDUSTRIAL')),
+    tier_level NUMBER NOT NULL,
+    min_consumption NUMBER(10,2) NOT NULL,
+    max_consumption NUMBER(10,2),
+    rate_per_unit NUMBER(8,4) NOT NULL,
+    effective_from DATE NOT NULL,
+    effective_to DATE,
+    tax_percentage NUMBER(5,2) DEFAULT 0,
+    CONSTRAINT chk_tier_order CHECK (max_consumption IS NULL OR max_consumption > min_consumption),
+    CONSTRAINT chk_date_range CHECK (effective_to IS NULL OR effective_to > effective_from)
+);
+```
+
+**Indexing Strategy:**
+- Create bitmap index on utility_type
+- Create B-tree index on effective_from
+
+---
+
+### Table 5: INVOICES
+**Purpose:** Calculated bills with payment tracking
+
+```sql
+CREATE TABLE INVOICES (
+    invoice_id NUMBER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    user_id NUMBER NOT NULL,
+    meter_id NUMBER NOT NULL,
+    billing_period_start DATE NOT NULL,
+    billing_period_end DATE NOT NULL,
+    consumption_total NUMBER(12,3) NOT NULL,
+    base_amount NUMBER(10,2) NOT NULL,
+    tax_amount NUMBER(10,2) NOT NULL,
+    total_amount NUMBER(10,2) NOT NULL,
+    invoice_status VARCHAR2(20) DEFAULT 'PENDING' CHECK (invoice_status IN ('PENDING', 'PAID', 'OVERDUE', 'CANCELLED')),
+    generated_date TIMESTAMP DEFAULT SYSTIMESTAMP,
+    due_date DATE NOT NULL,
+    payment_date DATE,
+    CONSTRAINT fk_invoice_user FOREIGN KEY (user_id) REFERENCES USERS(user_id),
+    CONSTRAINT fk_invoice_meter FOREIGN KEY (meter_id) REFERENCES METERS(meter_id),
+    CONSTRAINT chk_billing_period CHECK (billing_period_end > billing_period_start),
+    CONSTRAINT chk_amounts CHECK (total_amount = base_amount + tax_amount)
+);
+```
+
+**Business Rules to Enforce:**
+- No overlapping billing periods for the same meter
+- Due date must be after generated date
+
+---
+
+### Supporting Tables
+
+```sql
+-- PAYMENTS: Track payment transactions
+CREATE TABLE PAYMENTS (
+    payment_id NUMBER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    invoice_id NUMBER NOT NULL,
+    user_id NUMBER NOT NULL,
+    amount_paid NUMBER(10,2) NOT NULL,
+    payment_date TIMESTAMP DEFAULT SYSTIMESTAMP,
+    payment_method VARCHAR2(20) CHECK (payment_method IN ('CREDIT_CARD', 'BANK_TRANSFER', 'CASH', 'CHECK')),
+    transaction_ref VARCHAR2(100),
+    CONSTRAINT fk_payment_invoice FOREIGN KEY (invoice_id) REFERENCES INVOICES(invoice_id),
+    CONSTRAINT fk_payment_user FOREIGN KEY (user_id) REFERENCES USERS(user_id)
+);
+
+-- AUDIT_LOG: System-wide change tracking
+CREATE TABLE AUDIT_LOG (
+    audit_id NUMBER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    table_name VARCHAR2(50) NOT NULL,
+    operation_type VARCHAR2(10) CHECK (operation_type IN ('INSERT', 'UPDATE', 'DELETE')),
+    record_id NUMBER,
+    old_values CLOB,
+    new_values CLOB,
+    changed_by VARCHAR2(50) DEFAULT USER,
+    changed_at TIMESTAMP DEFAULT SYSTIMESTAMP
+);
+
+-- MAINTENANCE_REQUESTS: Infrastructure service tracking
+CREATE TABLE MAINTENANCE_REQUESTS (
+    request_id NUMBER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    meter_id NUMBER NOT NULL,
+    user_id NUMBER NOT NULL,
+    request_type VARCHAR2(50) NOT NULL,
+    description VARCHAR2(500),
+    priority VARCHAR2(20) DEFAULT 'MEDIUM' CHECK (priority IN ('LOW', 'MEDIUM', 'HIGH', 'CRITICAL')),
+    status VARCHAR2(20) DEFAULT 'OPEN' CHECK (status IN ('OPEN', 'IN_PROGRESS', 'RESOLVED', 'CANCELLED')),
+    created_date TIMESTAMP DEFAULT SYSTIMESTAMP,
+    resolved_date TIMESTAMP,
+    assigned_technician VARCHAR2(100),
+    CONSTRAINT fk_maint_meter FOREIGN KEY (meter_id) REFERENCES METERS(meter_id),
+    CONSTRAINT fk_maint_user FOREIGN KEY (user_id) REFERENCES USERS(user_id)
+);
+```
+
+---
+
+## 🔧 ADVANCED PL/SQL IMPLEMENTATIONS
+
+### 1. Auto-Bill Generation Procedure
+
+```sql
+CREATE OR REPLACE PROCEDURE generate_monthly_bill(
+    p_meter_id IN NUMBER,
+    p_billing_month IN DATE
+) AS
+    v_user_id NUMBER;
+    v_utility_type VARCHAR2(20);
+    v_account_type VARCHAR2(20);
+    v_current_reading NUMBER;
+    v_previous_reading NUMBER;
+    v_consumption NUMBER;
+    v_base_amount NUMBER := 0;
+    v_tax_amount NUMBER := 0;
+    v_total_amount NUMBER := 0;
+    v_remaining_consumption NUMBER;
+    v_tier_consumption NUMBER;
+    
+    CURSOR rate_cursor IS
+        SELECT tier_level, min_consumption, max_consumption, rate_per_unit, tax_percentage
+        FROM BILL_RATES
+        WHERE utility_type = v_utility_type
+          AND account_type = v_account_type
+          AND p_billing_month BETWEEN effective_from AND NVL(effective_to, TO_DATE('9999-12-31','YYYY-MM-DD'))
+        ORDER BY tier_level;
+        
+BEGIN
+    -- Get meter and user details
+    SELECT m.user_id, m.utility_type, u.account_type
+    INTO v_user_id, v_utility_type, v_account_type
+    FROM METERS m
+    JOIN USERS u ON m.user_id = u.user_id
+    WHERE m.meter_id = p_meter_id;
+    
+    -- Get current month's final reading
+    SELECT MAX(consumption_value)
+    INTO v_current_reading
+    FROM READINGS
+    WHERE meter_id = p_meter_id
+      AND reading_date >= TRUNC(p_billing_month, 'MM')
+      AND reading_date < ADD_MONTHS(TRUNC(p_billing_month, 'MM'), 1);
+    
+    -- Get previous month's final reading
+    SELECT MAX(consumption_value)
+    INTO v_previous_reading
+    FROM READINGS
+    WHERE meter_id = p_meter_id
+      AND reading_date < TRUNC(p_billing_month, 'MM');
+    
+    v_consumption := v_current_reading - NVL(v_previous_reading, 0);
+    v_remaining_consumption := v_consumption;
+    
+    -- Apply tiered pricing
+    FOR rate_rec IN rate_cursor LOOP
+        IF v_remaining_consumption > 0 THEN
+            IF rate_rec.max_consumption IS NULL THEN
+                v_tier_consumption := v_remaining_consumption;
+            ELSE
+                v_tier_consumption := LEAST(v_remaining_consumption, 
+                                           rate_rec.max_consumption - rate_rec.min_consumption);
+            END IF;
+            
+            v_base_amount := v_base_amount + (v_tier_consumption * rate_rec.rate_per_unit);
+            v_tax_amount := v_tax_amount + (v_tier_consumption * rate_rec.rate_per_unit * rate_rec.tax_percentage / 100);
+            v_remaining_consumption := v_remaining_consumption - v_tier_consumption;
+        END IF;
+    END LOOP;
+    
+    v_total_amount := v_base_amount + v_tax_amount;
+    
+    -- Insert invoice
+    INSERT INTO INVOICES (
+        user_id, meter_id, billing_period_start, billing_period_end,
+        consumption_total, base_amount, tax_amount, total_amount, due_date
+    ) VALUES (
+        v_user_id, p_meter_id, 
+        TRUNC(p_billing_month, 'MM'),
+        LAST_DAY(p_billing_month),
+        v_consumption, v_base_amount, v_tax_amount, v_total_amount,
+        ADD_MONTHS(LAST_DAY(p_billing_month), 1) + 15
+    );
+    
+    COMMIT;
+    
+    DBMS_OUTPUT.PUT_LINE('Invoice generated: Total = ' || v_total_amount);
+    
+EXCEPTION
+    WHEN NO_DATA_FOUND THEN
+        RAISE_APPLICATION_ERROR(-20001, 'Meter or reading data not found');
+    WHEN OTHERS THEN
+        ROLLBACK;
+        RAISE_APPLICATION_ERROR(-20002, 'Error generating bill: ' || SQLERRM);
+END;
+/
+```
+
+---
+
+### 2. Intelligent Triggers
+
+#### A. Update User Balance on Payment
+```sql
+CREATE OR REPLACE TRIGGER trg_update_balance
+AFTER INSERT ON PAYMENTS
+FOR EACH ROW
+BEGIN
+    -- Update user's outstanding balance
+    UPDATE USERS
+    SET outstanding_balance = outstanding_balance - :NEW.amount_paid,
+        updated_at = SYSTIMESTAMP
+    WHERE user_id = :NEW.user_id;
+    
+    -- Update invoice status if fully paid
+    UPDATE INVOICES
+    SET invoice_status = 'PAID',
+        payment_date = :NEW.payment_date
+    WHERE invoice_id = :NEW.invoice_id
+      AND total_amount <= (
+          SELECT NVL(SUM(amount_paid), 0)
+          FROM PAYMENTS
+          WHERE invoice_id = :NEW.invoice_id
+      );
+END;
+/
+```
+
+#### B. Audit Trail Trigger
+```sql
+CREATE OR REPLACE TRIGGER trg_audit_invoices
+AFTER INSERT OR UPDATE OR DELETE ON INVOICES
+FOR EACH ROW
+DECLARE
+    v_operation VARCHAR2(10);
+    v_old_values CLOB;
+    v_new_values CLOB;
+BEGIN
+    IF INSERTING THEN
+        v_operation := 'INSERT';
+        v_new_values := 'invoice_id=' || :NEW.invoice_id || 
+                       ',total_amount=' || :NEW.total_amount;
+    ELSIF UPDATING THEN
+        v_operation := 'UPDATE';
+        v_old_values := 'status=' || :OLD.invoice_status;
+        v_new_values := 'status=' || :NEW.invoice_status;
+    ELSIF DELETING THEN
+        v_operation := 'DELETE';
+        v_old_values := 'invoice_id=' || :OLD.invoice_id;
+    END IF;
+    
+    INSERT INTO AUDIT_LOG (table_name, operation_type, record_id, old_values, new_values)
+    VALUES ('INVOICES', v_operation, 
+            COALESCE(:NEW.invoice_id, :OLD.invoice_id),
+            v_old_values, v_new_values);
+END;
+/
+```
+
+#### C. Prevent Overlapping Billing Periods
+```sql
+CREATE OR REPLACE TRIGGER trg_check_billing_overlap
+BEFORE INSERT OR UPDATE ON INVOICES
+FOR EACH ROW
+DECLARE
+    v_overlap_count NUMBER;
+BEGIN
+    SELECT COUNT(*)
+    INTO v_overlap_count
+    FROM INVOICES
+    WHERE meter_id = :NEW.meter_id
+      AND invoice_id != NVL(:NEW.invoice_id, -1)
+      AND (
+          (:NEW.billing_period_start BETWEEN billing_period_start AND billing_period_end)
+          OR
+          (:NEW.billing_period_end BETWEEN billing_period_start AND billing_period_end)
+          OR
+          (billing_period_start BETWEEN :NEW.billing_period_start AND :NEW.billing_period_end)
+      );
+    
+    IF v_overlap_count > 0 THEN
+        RAISE_APPLICATION_ERROR(-20003, 'Billing period overlaps with existing invoice');
+    END IF;
+END;
+/
+```
+
+---
+
+### 3. Advanced Analytical Queries
+
+#### A. Usage Trends with Window Functions
+```sql
+-- Compare user consumption against zone average
+CREATE OR REPLACE VIEW v_consumption_analysis AS
+SELECT 
+    r.meter_id,
+    u.user_id,
+    u.full_name,
+    u.city_zone,
+    m.utility_type,
+    r.reading_date,
+    r.consumption_value,
+    AVG(r.consumption_value) OVER (
+        PARTITION BY u.city_zone, m.utility_type
+        ORDER BY r.reading_date
+        ROWS BETWEEN 30 PRECEDING AND CURRENT ROW
+    ) as zone_30day_avg,
+    AVG(r.consumption_value) OVER (
+        PARTITION BY r.meter_id
+        ORDER BY r.reading_date
+        ROWS BETWEEN 30 PRECEDING AND CURRENT ROW
+    ) as user_30day_avg,
+    CASE 
+        WHEN r.consumption_value > AVG(r.consumption_value) OVER (
+            PARTITION BY u.city_zone, m.utility_type
+        ) * 1.5 THEN 'HIGH'
+        WHEN r.consumption_value < AVG(r.consumption_value) OVER (
+            PARTITION BY u.city_zone, m.utility_type
+        ) * 0.5 THEN 'LOW'
+        ELSE 'NORMAL'
+    END as usage_category
+FROM READINGS r
+JOIN METERS m ON r.meter_id = m.meter_id
+JOIN USERS u ON m.user_id = u.user_id
+WHERE r.reading_date >= ADD_MONTHS(SYSDATE, -3);
+```
+
+#### B. Revenue Analytics
+```sql
+-- Monthly revenue breakdown by utility type and zone
+SELECT 
+    TRUNC(billing_period_start, 'MM') as billing_month,
+    u.city_zone,
+    m.utility_type,
+    COUNT(DISTINCT i.invoice_id) as total_invoices,
+    SUM(i.consumption_total) as total_consumption,
+    SUM(i.base_amount) as gross_revenue,
+    SUM(i.tax_amount) as tax_collected,
+    SUM(i.total_amount) as total_revenue,
+    AVG(i.total_amount) as avg_bill_amount,
+    RATIO_TO_REPORT(SUM(i.total_amount)) OVER (
+        PARTITION BY TRUNC(billing_period_start, 'MM')
+    ) * 100 as pct_of_monthly_revenue
+FROM INVOICES i
+JOIN METERS m ON i.meter_id = m.meter_id
+JOIN USERS u ON i.user_id = u.user_id
+WHERE invoice_status != 'CANCELLED'
+GROUP BY TRUNC(billing_period_start, 'MM'), u.city_zone, m.utility_type
+ORDER BY billing_month DESC, total_revenue DESC;
+```
+
+#### C. Anomaly Detection
+```sql
+-- Detect unusual consumption spikes
+WITH consumption_stats AS (
+    SELECT 
+        meter_id,
+        reading_date,
+        consumption_value,
+        AVG(consumption_value) OVER (
+            PARTITION BY meter_id
+            ORDER BY reading_date
+            ROWS BETWEEN 90 PRECEDING AND 1 PRECEDING
+        ) as historical_avg,
+        STDDEV(consumption_value) OVER (
+            PARTITION BY meter_id
+            ORDER BY reading_date
+            ROWS BETWEEN 90 PRECEDING AND 1 PRECEDING
+        ) as historical_stddev
+    FROM READINGS
+)
+SELECT 
+    cs.meter_id,
+    m.meter_serial,
+    u.full_name,
+    m.utility_type,
+    cs.reading_date,
+    cs.consumption_value,
+    cs.historical_avg,
+    ROUND((cs.consumption_value - cs.historical_avg) / NULLIF(cs.historical_stddev, 0), 2) as z_score
+FROM consumption_stats cs
+JOIN METERS m ON cs.meter_id = m.meter_id
+JOIN USERS u ON m.user_id = u.user_id
+WHERE ABS((cs.consumption_value - cs.historical_avg) / NULLIF(cs.historical_stddev, 0)) > 3
+  AND cs.reading_date >= SYSDATE - 30
+ORDER BY ABS((cs.consumption_value - cs.historical_avg) / NULLIF(cs.historical_stddev, 0)) DESC;
+```
+
+---
+
+## 🔒 SECURITY IMPLEMENTATION
+
+### 1. Virtual Private Database (Row-Level Security)
+
+```sql
+-- Create security policy function
+CREATE OR REPLACE FUNCTION user_invoice_policy(
+    schema_name IN VARCHAR2,
+    table_name IN VARCHAR2
+) RETURN VARCHAR2 AS
+    v_user_context VARCHAR2(100);
+    v_predicate VARCHAR2(200);
+BEGIN
+    -- Get current application user from context
+    v_user_context := SYS_CONTEXT('USERENV', 'SESSION_USER');
+    
+    -- Admin users see everything
+    IF v_user_context = 'ADMIN' THEN
+        RETURN '';
+    END IF;
+    
+    -- Regular users see only their own records
+    v_predicate := 'user_id = (SELECT user_id FROM USERS WHERE email = SYS_CONTEXT(''USERENV'', ''SESSION_USER''))';
+    
+    RETURN v_predicate;
+END;
+/
+
+-- Apply policy to INVOICES table
+BEGIN
+    DBMS_RLS.ADD_POLICY(
+        object_schema => 'YOUR_SCHEMA',
+        object_name => 'INVOICES',
+        policy_name => 'invoice_access_policy',
+        function_schema => 'YOUR_SCHEMA',
+        policy_function => 'user_invoice_policy',
+        statement_types => 'SELECT, UPDATE, DELETE'
+    );
+END;
+/
+```
+
+### 2. Role-Based Access Control
+
+```sql
+-- Create roles
+CREATE ROLE utility_customer;
+CREATE ROLE utility_admin;
+CREATE ROLE utility_analyst;
+
+-- Grant privileges to customer role
+GRANT SELECT ON INVOICES TO utility_customer;
+GRANT SELECT ON READINGS TO utility_customer;
+GRANT SELECT ON METERS TO utility_customer;
+GRANT INSERT ON MAINTENANCE_REQUESTS TO utility_customer;
+
+-- Grant privileges to admin role
+GRANT ALL ON USERS TO utility_admin;
+GRANT ALL ON METERS TO utility_admin;
+GRANT ALL ON READINGS TO utility_admin;
+GRANT ALL ON INVOICES TO utility_admin;
+GRANT ALL ON BILL_RATES TO utility_admin;
+GRANT EXECUTE ON generate_monthly_bill TO utility_admin;
+
+-- Grant privileges to analyst role
+GRANT SELECT ON v_consumption_analysis TO utility_analyst;
+GRANT SELECT ON INVOICES TO utility_analyst;
+GRANT SELECT ON READINGS TO utility_analyst;
+```
+
+---
+
+## ⚡ PERFORMANCE OPTIMIZATION
+
+### 1. Index Strategy
+
+```sql
+-- B-Tree indexes for equality searches
+CREATE INDEX idx_users_email ON USERS(email);
+CREATE INDEX idx_users_zone ON USERS(city_zone);
+CREATE INDEX idx_meters_user ON METERS(user_id);
+CREATE INDEX idx_readings_meter_date ON READINGS(meter_id, reading_date);
+CREATE INDEX idx_invoices_user ON INVOICES(user_id);
+CREATE INDEX idx_invoices_period ON INVOICES(billing_period_start, billing_period_end);
+
+-- Bitmap indexes for low-cardinality columns
+CREATE BITMAP INDEX idx_meters_utility_bmp ON METERS(utility_type);
+CREATE BITMAP INDEX idx_meters_status_bmp ON METERS(meter_status);
+CREATE BITMAP INDEX idx_invoices_status_bmp ON INVOICES(invoice_status);
+
+-- Function-based index for date queries
+CREATE INDEX idx_readings_month ON READINGS(TRUNC(reading_date, 'MM'));
+
+-- Composite indexes for common query patterns
+CREATE INDEX idx_readings_lookup ON READINGS(meter_id, reading_date, consumption_value);
+```
+
+### 2. Materialized Views for Reporting
+
+```sql
+CREATE MATERIALIZED VIEW mv_monthly_summary
+BUILD IMMEDIATE
+REFRESH COMPLETE ON DEMAND
+AS
+SELECT 
+    TRUNC(r.reading_date, 'MM') as month,
+    m.utility_type,
+    u.city_zone,
+    u.account_type,
+    COUNT(DISTINCT u.user_id) as active_users,
+    SUM(r.consumption_value) as total_consumption,
+    AVG(r.consumption_value) as avg_consumption,
+    MAX(r.consumption_value) as max_consumption
+FROM READINGS r
+JOIN METERS m ON r.meter_id = m.meter_id
+JOIN USERS u ON m.user_id = u.user_id
+GROUP BY TRUNC(r.reading_date, 'MM'), m.utility_type, u.city_zone, u.account_type;
+
+-- Schedule automatic refresh
+BEGIN
+    DBMS_SCHEDULER.CREATE_JOB(
+        job_name => 'refresh_monthly_summary',
+        job_type => 'PLSQL_BLOCK',
+        job_action => 'BEGIN DBMS_MVIEW.REFRESH(''mv_monthly_summary''); END;',
+        start_date => SYSTIMESTAMP,
+        repeat_interval => 'FREQ=DAILY; BYHOUR=2',
+        enabled => TRUE
+    );
+END;
+/
+```
+
+---
+
+## 📊 DATA GENERATION & TESTING
+
+### Sample Data Population Script
+
+```sql
+-- Insert sample users
+BEGIN
+    FOR i IN 1..100 LOOP
+        INSERT INTO USERS (full_name, email, ssn, city_zone, account_type)
+        VALUES (
+            'User ' || i,
+            'user' || i || '@smartcity.com',
+            LPAD(i, 9, '0') || '-' || LPAD(MOD(i, 100), 2, '0'),
+            CASE MOD(i, 4)
+                WHEN 0 THEN 'North Zone'
+                WHEN 1 THEN 'South Zone'
+                WHEN 2 THEN 'East Zone'
+                ELSE 'West Zone'
+            END,
+            CASE 
+                WHEN i <= 70 THEN 'RESIDENTIAL'
+                WHEN i <= 90 THEN 'COMMERCIAL'
+                ELSE 'INDUSTRIAL'
+            END
+        );
+    END LOOP;
+    COMMIT;
+END;
+/
+
+-- Insert meters for each user
+BEGIN
+    FOR i IN 1..100 LOOP
+        -- Water meter
+        INSERT INTO METERS (user_id, meter_serial, utility_type, installation_date)
+        VALUES (i, 'WTR-' || LPAD(i, 6, '0'), 'WATER', SYSDATE - 365);
+        
+        -- Electricity meter
+        INSERT INTO METERS (user_id, meter_serial, utility_type, installation_date)
+        VALUES (i, 'ELEC-' || LPAD(i, 6, '0'), 'ELECTRICITY', SYSDATE - 365);
+        
+        -- Gas meter (only for some users)
+        IF MOD(i, 3) = 0 THEN
+            INSERT INTO METERS (user_id, meter_serial, utility_type, installation_date)
+            VALUES (i, 'GAS-' || LPAD(i, 6, '0'), 'GAS', SYSDATE - 365);
+        END IF;
+    END LOOP;
+    COMMIT;
+END;
+/
+
+-- Generate sample rate structure
+INSERT INTO BILL_RATES (utility_type, account_type, tier_level, min_consumption, max_consumption, rate_per_unit, effective_from, tax_percentage)
+VALUES 
+    -- Residential Electricity Rates
+    ('ELECTRICITY', 'RESIDENTIAL', 1, 0, 100, 0.12, SYSDATE - 365, 8),
+    ('ELECTRICITY', 'RESIDENTIAL', 2, 100, 300, 0.18, SYSDATE - 365, 8),
+    ('ELECTRICITY', 'RESIDENTIAL', 3, 300, NULL, 0.25, SYSDATE - 365, 8),
+    
+    -- Commercial Electricity Rates
+    ('ELECTRICITY', 'COMMERCIAL', 1, 0, 500, 0.15, SYSDATE - 365, 10),
+    ('ELECTRICITY', 'COMMERCIAL', 2, 500, NULL, 0.22, SYSDATE - 365, 10),
+    
+    -- Residential Water Rates
+    ('WATER', 'RESIDENTIAL', 1, 0, 50, 0.02, SYSDATE - 365, 5),
+    ('WATER', 'RESIDENTIAL', 2, 50, 150, 0.03, SYSDATE - 365, 5),
+    ('WATER', 'RESIDENTIAL', 3, 150, NULL, 0.045, SYSDATE - 365, 5);
+COMMIT;
+```
+
+---
+
+## 🎓 TESTING & VALIDATION
+
+### Test Scenarios
+
+```sql
+-- Test 1: Generate bill for a user
+EXEC generate_monthly_bill(p_meter_id => 1, p_billing_month => SYSDATE);
+
+-- Test 2: Verify no overlapping bills
+-- (Should fail with error)
+INSERT INTO INVOICES (user_id, meter_id, billing_period_start, billing_period_end, 
+                     consumption_total, base_amount, tax_amount, total_amount, due_date)
+VALUES (1, 1, SYSDATE - 30, SYSDATE, 100, 15, 1.2, 16.2, SYSDATE + 15);
+
+-- Test 3: Check audit trail
+SELECT * FROM AUDIT_LOG WHERE table_name = 'INVOICES' ORDER BY changed_at DESC;
+
+-- Test 4: Payment processing and balance update
+INSERT INTO PAYMENTS (invoice_id, user_id, amount_paid, payment_method)
+VALUES (1, 1, 100.00, 'CREDIT_CARD');
+
+SELECT outstanding_balance FROM USERS WHERE user_id = 1;
+
+-- Test 5: Anomaly detection query
+SELECT * FROM (
+    -- Use your anomaly detection query here
+) WHERE ROWNUM <= 10;
+```
+
+---
+
+## 📦 DELIVERABLES CHECKLIST
+
+### Phase 1: Foundation (Week 1-2)
+- [ ] Create all tables with proper constraints
+- [ ] Implement primary and foreign keys
+- [ ] Add check constraints and unique constraints
+- [ ] Create all indexes (B-Tree and Bitmap)
+- [ ] Set up table partitioning on READINGS
+- [ ] Implement audit log infrastructure
+
+### Phase 2: Business Logic (Week 3-4)
+- [ ] Create generate_monthly_bill procedure
+- [ ] Implement all triggers (balance update, audit, overlap check)
+- [ ] Create analytical views and queries
+- [ ] Build materialized views for reporting
+- [ ] Test all PL/SQL code with sample data
+
+### Phase 3: Security & Optimization (Week 5)
+- [ ] Implement Virtual Private Database policies
+- [ ] Create roles and grant privileges
+- [ ] Optimize queries with execution plans
+- [ ] Create additional indexes based on query patterns
+- [ ] Set up automated jobs for maintenance
+
+### Phase 4: Testing & Documentation (Week 6)
+- [ ] Generate comprehensive test data
+- [ ] Execute all test scenarios
+- [ ] Document schema design (ERD)
+- [ ] Create user manual for procedures
+- [ ] Performance testing and tuning
+
+---
+
+## 🚀 ADVANCED FEATURES (Bonus Points)
+
+1. **Real-time Alerting:**
+   - Create a procedure that checks for anomalous consumption and sends alerts
+   - Use DBMS_ALERT or external notification system
+
+2. **Predictive Analytics:**
+   - Implement DBMS_DATA_MINING for consumption forecasting
+   - Create models to predict future bills
+
+3. **Geospatial Analysis:**
+   - Use Oracle Spatial to analyze consumption patterns by geographic location
+   - Implement heat maps of high-usage zones
+
+4. **Advanced Partitioning:**
+   - Implement interval-reference partitioning on INVOICES
+   - Use list-hash composite partitioning for multi-dimensional queries
+
+5. **Data Warehousing:**
+   - Create a star schema for OLAP analysis
+   - Implement ETL procedures for data warehouse loading
+
+---
+
+## 📝 FINAL NOTES
+
+**Normalization:** Ensure all tables are in 3rd Normal Form (3NF) to eliminate redundancy.
+
+**Performance:** Every query should have an execution plan analysis. Aim for index access over full table scans.
+
+**Security:** Test VPD policies by connecting as different users and verifying data isolation.
+
+**Documentation:** Include comments in all PL/SQL code explaining business logic.
+
+**Error Handling:** All procedures should have comprehensive exception handling with meaningful error messages.
+
+---
+
+## 🎯 SUCCESS CRITERIA
+
+Your implementation will be evaluated on:
+1. **Schema Design (25%):** Proper normalization, constraints, and relationships
+2. **PL/SQL Complexity (25%):** Sophisticated procedures, triggers, and error handling
+3. **Query Optimization (20%):** Effective use of indexes, partitioning, and execution plans
+4. **Security Implementation (15%):** VPD policies and role-based access control
+5. **Advanced Features (15%):** Analytical queries, materialized views, and automation
+
+**Minimum Standards:**
+- All 5 core tables implemented with proper constraints
+- At least 3 sophisticated PL/SQL procedures
+- Minimum 5 triggers for business logic enforcement
+- At least 10 complex analytical queries
+- Full security implementation with VPD
+- Comprehensive test data and validation scripts
+
+---
+
+**NOW BEGIN IMPLEMENTATION. CREATE THE COMPLETE SMART CITY UTILITY MANAGEMENT SYSTEM WITH PRODUCTION-GRADE QUALITY.**
